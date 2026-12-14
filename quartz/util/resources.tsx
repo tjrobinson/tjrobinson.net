@@ -32,7 +32,9 @@ export function JSResourceToScriptElement(resource: JSResource, preserve?: boole
       <script key={resource.src} src={resource.src} type={scriptType} data-persist={spaPreserve} />
     )
   } else {
-    const content = resource.script
+    // Inline scripts are generated at build time, but escape any closing tag
+    // sequence so script content can never break out of the <script> element
+    const content = resource.script.replace(/<(\/script|!--)/gi, "<\\$1")
     return (
       <script
         key={randomUUID()}
