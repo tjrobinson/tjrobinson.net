@@ -1,6 +1,6 @@
 import FlexSearch, { DefaultDocumentSearchResults } from "flexsearch"
 import { ContentDetails } from "../../plugins/emitters/contentIndex"
-import { registerEscapeHandler, removeAllChildren } from "./util"
+import { escapeHTML, escapeRegExp, registerEscapeHandler, removeAllChildren } from "./util"
 import { FullSlug, normalizeRelativeURLs, resolveRelative } from "../../util/path"
 
 interface Item {
@@ -132,12 +132,20 @@ function highlight(searchTerm: string, text: string, trim?: boolean) {
     .map((tok) => {
       // see if this tok is prefixed by any search terms
       for (const searchTok of tokenizedTerms) {
-        if (tok.toLowerCase().includes(searchTok.toLowerCase())) {
-          const regex = new RegExp(searchTok.toLowerCase(), "gi")
-          return tok.replace(regex, `<span class="highlight">$&</span>`)
+        if (searchTok && tok.toLowerCase().includes(searchTok.toLowerCase())) {
+          const regex = new RegExp(escapeRegExp(searchTok), "gi")
+          let out = ""
+          let last = 0
+          for (const m of tok.matchAll(regex)) {
+            const idx = m.index ?? 0
+            out += escapeHTML(tok.slice(last, idx))
+            out += `<span class="highlight">${escapeHTML(m[0])}</span>`
+            last = idx + m[0].length
+          }
+          return out + escapeHTML(tok.slice(last))
         }
       }
-      return tok
+      return escapeHTML(tok)
     })
     .join(" ")
 
@@ -161,7 +169,7 @@ function highlightHTML(searchTerm: string, el: HTMLElement) {
   const highlightTextNodes = (node: Node, term: string) => {
     if (node.nodeType === Node.TEXT_NODE) {
       const nodeText = node.nodeValue ?? ""
-      const regex = new RegExp(term.toLowerCase(), "gi")
+      const regex = new RegExp(escapeRegExp(term), "gi")
       const matches = nodeText.match(regex)
       if (!matches || matches.length === 0) return
       const spanContainer = document.createElement("span")
@@ -312,7 +320,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     return {
       id,
       slug,
-      title: searchType === "tags" ? data[slug].title : highlight(term, data[slug].title ?? ""),
+      title: searchType === "tags" ? escapeHTML(data[slug].title ?? "") : highlight(term, data[slug].title ?? ""),
       content: highlight(term, data[slug].content ?? "", true),
       tags: highlightTags(term.substring(1), data[slug].tags),
     }
@@ -326,9 +334,9 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     return tags
       .map((tag) => {
         if (tag.toLowerCase().includes(term.toLowerCase())) {
-          return `<li><p class="match-tag">#${tag}</p></li>`
+          return `<li><p class="match-tag">#${escapeHTML(tag)}</p></li>`
         } else {
-          return `<li><p>#${tag}</p></li>`
+          return `<li><p>#${escapeHTML(tag)}</p></li>`
         }
       })
       .slice(0, numTagResults)
@@ -401,7 +409,11 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
       return fetchContentCache.get(slug) as Element[]
     }
 
-    const targetUrl = resolveUrl(slug).toString()
+    const resolved = resolveUrl(slug)
+    if (resolved.origin !== window.location.origin) {
+      return []
+    }
+    const targetUrl = resolved.toString()
     const contents = await fetch(targetUrl)
       .then((res) => res.text())
       .then((contents) => {

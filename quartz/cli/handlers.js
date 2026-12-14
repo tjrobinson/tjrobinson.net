@@ -267,7 +267,12 @@ export async function handleBuild(argv) {
         name: "inline-script-loader",
         setup(build) {
           build.onLoad({ filter: /\.inline\.(ts|js)$/ }, async (args) => {
-            let text = await promises.readFile(args.path, "utf8")
+            const projectRoot = path.resolve(".")
+            const resolvedPath = path.resolve(args.path)
+            if (!resolvedPath.startsWith(projectRoot + path.sep)) {
+              throw new Error(`Refusing to load inline script outside project: ${args.path}`)
+            }
+            let text = await promises.readFile(resolvedPath, "utf8")
 
             // remove default exports that we manually inserted
             text = text.replace("export default", "")

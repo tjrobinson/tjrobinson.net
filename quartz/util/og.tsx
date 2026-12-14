@@ -76,9 +76,13 @@ export async function fetchTtf(
   weight: FontWeight,
 ): Promise<Buffer<ArrayBufferLike> | undefined> {
   const fontName = rawFontName.replaceAll(" ", "+")
-  const cacheKey = `${fontName}-${weight}`
-  const cacheDir = path.join(QUARTZ, ".quartz-cache", "fonts")
-  const cachePath = path.join(cacheDir, cacheKey)
+  // font names come from config; strip anything that could escape the cache dir
+  const cacheKey = `${fontName}-${weight}`.replace(/[^A-Za-z0-9+_-]/g, "_")
+  const cacheDir = path.resolve(QUARTZ, ".quartz-cache", "fonts")
+  const cachePath = path.resolve(cacheDir, cacheKey)
+  if (!cachePath.startsWith(cacheDir + path.sep)) {
+    throw new Error(`Invalid font cache path for ${rawFontName}`)
+  }
 
   // Check if font exists in cache
   try {

@@ -33,6 +33,9 @@ export function removeAllChildren(node: HTMLElement) {
 const canonicalRegex = /<link rel="canonical" href="([^"]*)">/
 
 export async function fetchCanonical(url: URL): Promise<Response> {
+  if (url.origin !== window.location.origin) {
+    throw new Error(`Refusing to fetch cross-origin URL ${url}`)
+  }
   const res = await fetch(`${url}`)
   if (!res.headers.get("content-type")?.startsWith("text/html")) {
     return res
@@ -42,5 +45,26 @@ export async function fetchCanonical(url: URL): Promise<Response> {
   // to allow the caller to read it if it's was not a redirect
   const text = await res.clone().text()
   const [_, redirect] = text.match(canonicalRegex) ?? []
-  return redirect ? fetch(`${new URL(redirect, url)}`) : res
+  if (!redirect) return res
+
+  // only follow canonical redirects that stay on the same origin, so a page
+  // can never make the client issue requests to an arbitrary host
+  const target = new URL(redirect, url)
+  return target.origin === url.origin ? fetch(`${target}`) : res
+}
+
+const htmlEscapes: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+}
+
+export function escapeHTML(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => htmlEscapes[c])
+}
+
+export function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
