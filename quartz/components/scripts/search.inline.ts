@@ -1,6 +1,6 @@
 import FlexSearch, { DefaultDocumentSearchResults } from "flexsearch"
 import { ContentDetails } from "../../plugins/emitters/contentIndex"
-import { escapeHTML, escapeRegExp, registerEscapeHandler, removeAllChildren } from "./util"
+import { escapeRegExp, registerEscapeHandler, removeAllChildren, sameOriginPath } from "./util"
 import { FullSlug, normalizeRelativeURLs, resolveRelative } from "../../util/path"
 
 interface Item {
@@ -10,6 +10,23 @@ interface Item {
   content: string
   tags: string[]
   [key: string]: any
+}
+
+// A search result ready for display: highlighted text is built as DOM nodes
+// (never HTML strings) so indexed content can't inject markup into the page
+interface DisplayItem {
+  id: number
+  slug: FullSlug
+  title: Node[]
+  content: Node[]
+  tags: HTMLElement[]
+}
+
+function highlightSpan(text: string): HTMLSpanElement {
+  const span = document.createElement("span")
+  span.className = "highlight"
+  span.textContent = text
+  return span
 }
 
 // Can be expanded with things like "term" in the future
@@ -101,7 +118,7 @@ const tokenizeTerm = (term: string) => {
   return tokens.sort((a, b) => b.length - a.length) // always highlight longest terms first
 }
 
-function highlight(searchTerm: string, text: string, trim?: boolean) {
+function highlight(searchTerm: string, text: string, trim?: boolean): Node[] {
   const tokenizedTerms = tokenizeTerm(searchTerm)
   let tokenizedText = text.split(/\s+/).filter((t) => t !== "")
 
@@ -128,43 +145,40 @@ function highlight(searchTerm: string, text: string, trim?: boolean) {
     tokenizedText = tokenizedText.slice(startIndex, endIndex)
   }
 
-  const slice = tokenizedText
-    .map((tok) => {
-      // see if this tok is prefixed by any search terms
-      for (const searchTok of tokenizedTerms) {
-        if (searchTok && tok.toLowerCase().includes(searchTok.toLowerCase())) {
-          const regex = new RegExp(escapeRegExp(searchTok), "gi")
-          let out = ""
-          let last = 0
-          for (const m of tok.matchAll(regex)) {
-            const idx = m.index ?? 0
-            out += escapeHTML(tok.slice(last, idx))
-            out += `<span class="highlight">${escapeHTML(m[0])}</span>`
-            last = idx + m[0].length
-          }
-          return out + escapeHTML(tok.slice(last))
-        }
-      }
-      return escapeHTML(tok)
-    })
-    .join(" ")
+  const nodes: Node[] = []
+  if (startIndex !== 0) nodes.push(document.createTextNode("..."))
 
-  return `${startIndex === 0 ? "" : "..."}${slice}${
-    endIndex === tokenizedText.length - 1 ? "" : "..."
-  }`
+  tokenizedText.forEach((tok, i) => {
+    if (i > 0) nodes.push(document.createTextNode(" "))
+    // see if this tok is prefixed by any search terms
+    const searchTok = tokenizedTerms.find(
+      (term) => term && tok.toLowerCase().includes(term.toLowerCase()),
+    )
+    if (!searchTok) {
+      nodes.push(document.createTextNode(tok))
+      return
+    }
+    const regex = new RegExp(escapeRegExp(searchTok), "gi")
+    let last = 0
+    for (const m of tok.matchAll(regex)) {
+      const idx = m.index ?? 0
+      if (idx > last) nodes.push(document.createTextNode(tok.slice(last, idx)))
+      nodes.push(highlightSpan(m[0]))
+      last = idx + m[0].length
+    }
+    if (last < tok.length) nodes.push(document.createTextNode(tok.slice(last)))
+  })
+
+  if (endIndex !== tokenizedText.length - 1) nodes.push(document.createTextNode("..."))
+  return nodes
 }
 
 function highlightHTML(searchTerm: string, el: HTMLElement) {
-  const p = new DOMParser()
   const tokenizedTerms = tokenizeTerm(searchTerm)
-  const html = p.parseFromString(el.innerHTML, "text/html")
+  // work on a deep copy so the cached content isn't modified
+  const root = el.cloneNode(true) as HTMLElement
 
-  const createHighlightSpan = (text: string) => {
-    const span = document.createElement("span")
-    span.className = "highlight"
-    span.textContent = text
-    return span
-  }
+  const createHighlightSpan = highlightSpan
 
   const highlightTextNodes = (node: Node, term: string) => {
     if (node.nodeType === Node.TEXT_NODE) {
@@ -189,10 +203,10 @@ function highlightHTML(searchTerm: string, el: HTMLElement) {
   }
 
   for (const term of tokenizedTerms) {
-    highlightTextNodes(html.body, term)
+    highlightTextNodes(root, term)
   }
 
-  return html.body
+  return root
 }
 
 async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: ContentIndex) {
@@ -315,12 +329,15 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     }
   }
 
-  const formatForDisplay = (term: string, id: number) => {
+  const formatForDisplay = (term: string, id: number): DisplayItem => {
     const slug = idDataMap[id]
     return {
       id,
       slug,
-      title: searchType === "tags" ? escapeHTML(data[slug].title ?? "") : highlight(term, data[slug].title ?? ""),
+      title:
+        searchType === "tags"
+          ? [document.createTextNode(data[slug].title ?? "")]
+          : highlight(term, data[slug].title ?? ""),
       content: highlight(term, data[slug].content ?? "", true),
       tags: highlightTags(term.substring(1), data[slug].tags),
     }
@@ -331,32 +348,42 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
       return []
     }
 
-    return tags
-      .map((tag) => {
-        if (tag.toLowerCase().includes(term.toLowerCase())) {
-          return `<li><p class="match-tag">#${escapeHTML(tag)}</p></li>`
-        } else {
-          return `<li><p>#${escapeHTML(tag)}</p></li>`
-        }
-      })
-      .slice(0, numTagResults)
+    return tags.slice(0, numTagResults).map((tag) => {
+      const li = document.createElement("li")
+      const p = document.createElement("p")
+      if (tag.toLowerCase().includes(term.toLowerCase())) p.className = "match-tag"
+      p.textContent = `#${tag}`
+      li.append(p)
+      return li
+    })
   }
 
   function resolveUrl(slug: FullSlug): URL {
     return new URL(resolveRelative(currentSlug, slug), location.toString())
   }
 
-  const resultToHTML = ({ slug, title, content, tags }: Item) => {
-    const htmlTags = tags.length > 0 ? `<ul class="tags">${tags.join("")}</ul>` : ``
+  const resultToHTML = ({ slug, title, content, tags }: DisplayItem) => {
     const itemTile = document.createElement("a")
     itemTile.classList.add("result-card")
     itemTile.id = slug
     itemTile.href = resolveUrl(slug).toString()
-    itemTile.innerHTML = `
-      <h3 class="card-title">${title}</h3>
-      ${htmlTags}
-      <p class="card-description">${content}</p>
-    `
+
+    const titleEl = document.createElement("h3")
+    titleEl.className = "card-title"
+    titleEl.append(...title)
+    itemTile.append(titleEl)
+
+    if (tags.length > 0) {
+      const tagList = document.createElement("ul")
+      tagList.className = "tags"
+      tagList.append(...tags)
+      itemTile.append(tagList)
+    }
+
+    const description = document.createElement("p")
+    description.className = "card-description"
+    description.append(...content)
+    itemTile.append(description)
     itemTile.addEventListener("click", (event) => {
       if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
       hideSearch()
@@ -381,13 +408,17 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
     return itemTile
   }
 
-  async function displayResults(finalResults: Item[]) {
+  async function displayResults(finalResults: DisplayItem[]) {
     removeAllChildren(results)
     if (finalResults.length === 0) {
-      results.innerHTML = `<a class="result-card no-match">
-          <h3>No results.</h3>
-          <p>Try another search term?</p>
-      </a>`
+      const noMatch = document.createElement("a")
+      noMatch.className = "result-card no-match"
+      const heading = document.createElement("h3")
+      heading.textContent = "No results."
+      const hint = document.createElement("p")
+      hint.textContent = "Try another search term?"
+      noMatch.append(heading, hint)
+      results.append(noMatch)
     } else {
       results.append(...finalResults.map(resultToHTML))
     }
@@ -414,7 +445,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
       return []
     }
     const targetUrl = resolved.toString()
-    const contents = await fetch(targetUrl)
+    const contents = await fetch(sameOriginPath(resolved))
       .then((res) => res.text())
       .then((contents) => {
         if (contents === undefined) {
@@ -442,7 +473,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
 
     // scroll to longest
     const highlights = [...preview.getElementsByClassName("highlight")].sort(
-      (a, b) => b.innerHTML.length - a.innerHTML.length,
+      (a, b) => (b.textContent?.length ?? 0) - (a.textContent?.length ?? 0),
     )
     highlights[0]?.scrollIntoView({ block: "start" })
   }

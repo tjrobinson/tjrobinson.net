@@ -239,3 +239,41 @@ test.describe("Content (Quartz)", () => {
     });
   });
 });
+
+test.describe("Search", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.goto("/content/");
+    await page.locator(".search-button").click();
+    await expect(page.locator(".search-bar")).toBeVisible();
+  });
+
+  test("shows highlighted result cards for a matching term", async ({
+    page,
+  }) => {
+    await page.locator(".search-bar").fill("SQL");
+    const firstCard = page.locator(".result-card").first();
+    await expect(firstCard).toBeVisible();
+    await expect(firstCard.locator(".card-title")).not.toBeEmpty();
+    await expect(page.locator(".result-card .highlight").first()).toContainText(
+      /sql/i,
+    );
+  });
+
+  test("shows a no-results card when nothing matches", async ({ page }) => {
+    await page.locator(".search-bar").fill("zzqxnomatchzzqx");
+    await expect(page.locator(".result-card.no-match")).toContainText(
+      "No results.",
+    );
+  });
+
+  test("treats markup in the search term as plain text", async ({ page }) => {
+    await page
+      .locator(".search-bar")
+      .fill('<img src=x onerror="window.__xss=1">');
+    await expect(page.locator(".search-layout")).toBeVisible();
+    await expect(page.locator(".search-layout img[src='x']")).toHaveCount(0);
+    expect(
+      await page.evaluate(() => (window as { __xss?: number }).__xss),
+    ).toBeUndefined();
+  });
+});

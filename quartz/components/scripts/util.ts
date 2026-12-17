@@ -32,11 +32,17 @@ export function removeAllChildren(node: HTMLElement) {
 // way less robust - we only care about our own generated redirects after all.
 const canonicalRegex = /<link rel="canonical" href="([^"]*)">/
 
-export async function fetchCanonical(url: URL): Promise<Response> {
+// Turns a URL into a path on the current site, or throws if it points elsewhere.
+// Fetching a relative path means the browser can only ever request this site.
+export function sameOriginPath(url: URL): string {
   if (url.origin !== window.location.origin) {
     throw new Error(`Refusing to fetch cross-origin URL ${url}`)
   }
-  const res = await fetch(`${url}`)
+  return `${url.pathname}${url.search}`
+}
+
+export async function fetchCanonical(url: URL): Promise<Response> {
+  const res = await fetch(sameOriginPath(url))
   if (!res.headers.get("content-type")?.startsWith("text/html")) {
     return res
   }
@@ -47,22 +53,9 @@ export async function fetchCanonical(url: URL): Promise<Response> {
   const [_, redirect] = text.match(canonicalRegex) ?? []
   if (!redirect) return res
 
-  // only follow canonical redirects that stay on the same origin, so a page
-  // can never make the client issue requests to an arbitrary host
+  // only follow canonical redirects that stay on this site
   const target = new URL(redirect, url)
-  return target.origin === url.origin ? fetch(`${target}`) : res
-}
-
-const htmlEscapes: Record<string, string> = {
-  "&": "&amp;",
-  "<": "&lt;",
-  ">": "&gt;",
-  '"': "&quot;",
-  "'": "&#39;",
-}
-
-export function escapeHTML(text: string): string {
-  return text.replace(/[&<>"']/g, (c) => htmlEscapes[c])
+  return target.origin === window.location.origin ? fetch(sameOriginPath(target)) : res
 }
 
 export function escapeRegExp(text: string): string {
