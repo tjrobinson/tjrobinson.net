@@ -13,8 +13,13 @@ type WriteOptions = {
 
 export const write = async ({ ctx, slug, ext, content }: WriteOptions): Promise<FilePath> => {
   const pathToPage = joinSegments(ctx.argv.output, slug + ext) as FilePath
-  const dir = path.dirname(pathToPage)
-  await fs.promises.mkdir(dir, { recursive: true })
-  await fs.promises.writeFile(pathToPage, content)
+  // slugs come from content file names, so make sure one can't escape the output dir
+  const outputDir = path.resolve(ctx.argv.output)
+  const target = path.resolve(pathToPage)
+  if (!target.startsWith(outputDir + path.sep)) {
+    throw new Error(`Refusing to write outside the output directory: ${pathToPage}`)
+  }
+  await fs.promises.mkdir(path.dirname(target), { recursive: true })
+  await fs.promises.writeFile(target, content)
   return pathToPage
 }
