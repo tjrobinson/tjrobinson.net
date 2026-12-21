@@ -1,6 +1,6 @@
 import FlexSearch, { DefaultDocumentSearchResults } from "flexsearch"
 import { ContentDetails } from "../../plugins/emitters/contentIndex"
-import { escapeRegExp, registerEscapeHandler, removeAllChildren, sameOriginPath } from "./util"
+import { escapeRegExp, registerEscapeHandler, removeAllChildren, sameOriginUrl } from "./util"
 import { FullSlug, normalizeRelativeURLs, resolveRelative } from "../../util/path"
 
 interface Item {
@@ -445,7 +445,7 @@ async function setupSearch(searchElement: Element, currentSlug: FullSlug, data: 
       return []
     }
     const targetUrl = resolved.toString()
-    const contents = await fetch(sameOriginPath(resolved))
+    const contents = await fetch(sameOriginUrl(resolved))
       .then((res) => res.text())
       .then((contents) => {
         if (contents === undefined) {

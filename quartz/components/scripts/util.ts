@@ -32,17 +32,18 @@ export function removeAllChildren(node: HTMLElement) {
 // way less robust - we only care about our own generated redirects after all.
 const canonicalRegex = /<link rel="canonical" href="([^"]*)">/
 
-// Turns a URL into a path on the current site, or throws if it points elsewhere.
-// Fetching a relative path means the browser can only ever request this site.
-export function sameOriginPath(url: URL): string {
+// Rebuilds a URL on the current site's origin, or throws if it points elsewhere.
+// The origin is always included: a bare pathname such as "//evil.com/x" (from
+// https://this.site//evil.com/x) would be fetched as a URL on another host.
+export function sameOriginUrl(url: URL): string {
   if (url.origin !== window.location.origin) {
     throw new Error(`Refusing to fetch cross-origin URL ${url}`)
   }
-  return `${url.pathname}${url.search}`
+  return `${window.location.origin}${url.pathname}${url.search}`
 }
 
 export async function fetchCanonical(url: URL): Promise<Response> {
-  const res = await fetch(sameOriginPath(url))
+  const res = await fetch(sameOriginUrl(url))
   if (!res.headers.get("content-type")?.startsWith("text/html")) {
     return res
   }
@@ -55,7 +56,7 @@ export async function fetchCanonical(url: URL): Promise<Response> {
 
   // only follow canonical redirects that stay on this site
   const target = new URL(redirect, url)
-  return target.origin === window.location.origin ? fetch(sameOriginPath(target)) : res
+  return target.origin === window.location.origin ? fetch(sameOriginUrl(target)) : res
 }
 
 export function escapeRegExp(text: string): string {
